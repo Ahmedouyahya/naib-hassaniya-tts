@@ -1,0 +1,421 @@
+% NAIB Independence Day challenge -- technical report
+% Build: latexmk -xelatex rapport.tex   (needs XeLaTeX, polyglossia, Noto Sans Arabic)
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=2.2cm]{geometry}
+\usepackage{fontspec}
+\usepackage{polyglossia}
+\setdefaultlanguage{english}
+\setotherlanguage{arabic}
+\newfontfamily\arabicfont[Script=Arabic,Scale=1.05]{Noto Sans Arabic}
+\usepackage{booktabs,tabularx,array,multirow,graphicx}
+\usepackage{amsmath,amssymb}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes.geometric}
+\usepackage{caption}
+\usepackage{enumitem}
+\usepackage[hidelinks]{hyperref}
+\setlist{nosep,leftmargin=1.4em}
+\newcommand{\ar}[1]{\textarabic{#1}}
+\newcommand{\best}[1]{\textbf{#1}}
+\definecolor{good}{HTML}{1B7F3B}\definecolor{bad}{HTML}{B3261E}
+
+\title{\textbf{Teaching a model to speak Hassaniya in two days}\\[2pt]
+\large Fine-tuning a flow-matching TTS, and training a 5M-parameter TTS from scratch,\\
+for the NAIB Independence Day challenge}
+\author{Ahmedouyahya\\\small\url{https://github.com/Ahmedouyahya/naib-hassaniya-tts}}
+\date{28 November 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\noindent The challenge asks for a small open-source model that reads, in Hassaniya Arabic, a 70-second recording
+of President Mokhtar Ould Daddah. The organisers later added that the voice does not have to imitate the president:
+the output is judged on how smoothly it speaks Hassaniya. Hassaniya has no standard spelling, almost no
+public speech data, and no public TTS model. We submit two systems built from the same pipeline. The first is
+Habibi-TTS, an Arabic multi-dialect F5-TTS model (336M parameters, flow matching), fine-tuned for 200 steps on
+45 seconds of cleaned speech, with the text re-spelled at random at every step. The second, \emph{NAIB-Tiny-HS},
+is our own 5.1M-parameter non-autoregressive model, trained from random initialisation on 2.7 hours of Hassaniya
+read speech and then on the speech. We judge intelligibility with automatic speech recognition: a Hassaniya
+Whisper model scores the generated audio, and a second ASR model checks the result independently. On the speech,
+the main system is more intelligible to ASR than the real recording: character error rate (CER) 6.0 against 16.3
+on the independent ASR. On a new text of about 900 characters, written with diacritics and other spellings, it
+scores 4.0 once our text normaliser has run. The same text fed in raw scores about 33. The report covers the
+whole process, including what did not work, the comparison between all eleven systems, and the limits of what
+we can claim.
+\end{abstract}
+
+\section{Task and constraints}
+\begin{itemize}
+\item \textbf{Input.} A video of 70.2\,s: one still photograph, the president's speech, music, and applause
+in five places. Once the applause is removed, about 45\,s of speech remains.
+\item \textbf{Output.} At least 30\,s of the speech, read by a model. We produce the whole speech (49.5\,s
+with pauses) and a 72\,s reading of a new text.
+\item \textbf{Rule added during the challenge.} The voice does not have to imitate the president. Evaluation is
+on how smoothly the output speaks Hassaniya. We therefore also report other voices
+(\S\ref{sec:voices}) and text the model never saw (\S\ref{sec:newtext}).
+\item \textbf{Resources.} About 30 hours of wall-clock time, from the first listen to the submission.
+\end{itemize}
+
+\paragraph{Why this is hard.}
+Hassaniya is the Arabic dialect of Mauritania. People write it in Arabic script, but with no agreed spelling. The
+same word appears as \ar{اللي}/\ar{الي}, \ar{ظرك}/\ar{ضرك}, or \ar{لوگية}/\ar{لوقية}/\ar{أوگية}, with or without hamza, with or
+without diacritics, and with \ar{گ} for the /g/ sound that standard Arabic lacks. A model trained on one
+spelling of a 45-second speech will learn that spelling, and the judges' text may be written differently. Our
+design choices follow from this.
+
+\section{Previous work this builds on}
+This entry reuses an ongoing project of ours, which aims at a complete Hassaniya AI stack: text corpus,
+machine translation, speech recognition, text-to-speech and dictionary. That work is not finished or published,
+so we give no numbers from it here. The parts used in this entry:
+\begin{itemize}
+\item \textbf{Hassaniya ASR.} LoRA adapters on top of \texttt{DesertMindAI/ASR-hassaniya-whisper-medium-v1}, and a
+\emph{weight-space soup} of several adapters (\texttt{soup-w1}). These transcribed the speech
+(\S\ref{sec:transcript}) and act as our automatic judge (\S\ref{sec:eval}).
+\item \textbf{Spelling knowledge.} An orthography table and a folding normaliser built for evaluating Hassaniya
+ASR and MT. Our spelling-variant generator (\S\ref{sec:variants}) uses the same idea.
+\item \textbf{Data.} A cleaned, phrase-split version of the MauriAI Hassaniya read-speech corpus (speaker\_02,
+CC~BY-NC~4.0), prepared earlier for a VITS experiment. It pretrains our small model (\S\ref{sec:tiny}).
+\item \textbf{Lessons.} Evaluation splits leak easily, and a model that loses to the incumbent can still help as a
+different voter.
+\end{itemize}
+
+\section{Data}
+\subsection{Cleaning the recording}
+Our first fine-tune (run~1) used the raw audio cut at energy minima. The output reproduced the \emph{applause and
+music} along with the voice. This was the most instructive failure of the project: a zero-shot voice-cloning model
+copies its acoustic prompt, noise included, and fine-tuning bakes the noise in. We rebuilt the data in three steps:
+
+\begin{center}
+\begin{tikzpicture}[node distance=4mm and 6mm, box/.style={draw,rounded corners,align=center,font=\small,minimum height=9mm,fill=gray!6}, >=Stealth]
+\node[box] (v) {video\\70.2\,s};
+\node[box,right=of v] (d) {Demucs htdemucs\\vocals stem};
+\node[box,right=of d] (s) {Silero VAD\\drop applause};
+\node[box,right=of s] (f) {DeepFilterNet3\\residual noise};
+\node[box,right=of f] (b) {8 speech blocks\\45.4\,s};
+\draw[->] (v)--(d); \draw[->] (d)--(s); \draw[->] (s)--(f); \draw[->] (f)--(b);
+\end{tikzpicture}
+\end{center}
+
+\begin{itemize}
+\item \textbf{Demucs} separates the vocals from the music.
+\item \textbf{Silero VAD} at two thresholds (0.5 and 0.7) finds the six non-speech regions. These are the applause
+at 3.2--6.6, 14.0--18.0, 22.5--25.5, 34.1--39.7 and 51.7--54.4\,s, and the end. The speech between them is cut
+into eight blocks of 3.2--8.6\,s.
+\item \textbf{DeepFilterNet3} removes the crowd noise left in the vocals.
+\end{itemize}
+The quietest 10\% of 50\,ms frames (our \emph{noise floor}) goes from $-70$\,dB in the cleaned original to about
+$-93$\,dB in the final outputs. Using the cleaned blocks for both training and voice prompts also roughly halved
+the ASR error of the generated speech: run~1 scores 20--25, the same weights with clean prompts score 12.0, and
+retraining on clean data scores 6--10 (Table~\ref{tab:main}).
+
+\subsection{Transcript}\label{sec:transcript}
+Five of our Whisper variants transcribed each block, and a native speaker corrected the result. The corrections
+included restoring \ar{گ} in \ar{لوگية}, \ar{گدينا} and \ar{يگد}, which the ASR writes as \ar{ق} or \ar{ك}. The
+final text has 485 characters, which over 45.4\,s gives a rate of 10.7 characters per second. We reuse that
+rate to time new text.
+
+\subsection{Spelling variants}\label{sec:variants}
+\texttt{variants.py} lists, for 22 words of the speech, the spellings a Hassaniya writer might use: for example
+\ar{اللي}/\ar{الي}/\ar{إللي}, \ar{ظرك}/\ar{ضرك}/\ar{ذرك}, \ar{لوگية}/\ar{لوقية}/\ar{اوقية}/\ar{أوگية}, \ar{گدينا}/\ar{قدينا}/\ar{كدينا}. It also has
+character rules (\ar{أ إ آ}$\to$\ar{ا}, \ar{ى}$\to$\ar{ي}, \ar{ة}$\to$\ar{ه}). We left out alternatives that
+change meaning, such as \ar{لله}$\to$\ar{الله}. During training, each word is re-spelled with probability
+$p=0.5$, so the model sees the same audio under a different text almost every step. A deterministic ``everything
+switched'' spelling, \texttt{transcript\_alt.txt}, is held out as a robustness test.
+
+\section{Models}
+\subsection{Habibi-TTS fine-tune (main system)}
+Habibi-TTS Unified is F5-TTS (a diffusion transformer, 336M parameters) trained on many Arabic dialects. Dialects
+are selected by a tag character; we use the Maghrebi tag \texttt{MAR} (the character U+2466), the closest one to Hassaniya. It
+is trained with \emph{conditional flow matching} on mel spectrograms. Given a mel $x_1$, Gaussian noise $x_0$,
+and $t\sim\mathcal U(0,1)$, the network $v_\theta$ predicts the velocity $x_1-x_0$ at
+$x_t=(1-t)x_0+tx_1$. The audio context is the mel with a random span masked out, plus the full text:
+\[
+\mathcal L=\mathbb E_{t,x_0,x_1}\big\lVert m\odot\big(v_\theta(x_t,\,(1-m)\odot x_1,\,\text{text},\,t)-(x_1-x_0)\big)\big\rVert_1 .
+\]
+At inference, the voice prompt is the unmasked part and the target is generated by ODE integration (32 steps).
+The output length is set explicitly. We set it to the prompt's length plus the original block's length, so the
+generated speech keeps the president's timing.
+
+\paragraph{Recipe.}
+\begin{itemize}
+\item Full fine-tune of all weights. The examples are the 8 blocks plus the 7 pairs of consecutive blocks, the
+pairs teaching the joins.
+\item AdamW, learning rate $2\cdot10^{-5}$ with 20 warm-up steps, batch 4, mixed precision. 200 steps take a few
+minutes.
+\item The text is wrapped exactly as at inference: \texttt{<U+2466>}$\langle$text$\rangle$.
+\end{itemize}
+
+\subsection{NAIB-Tiny and NAIB-Tiny-HS (small system, from scratch)}\label{sec:tiny}
+\begin{center}
+\begin{tikzpicture}[node distance=3mm and 4mm, b/.style={draw,rounded corners,font=\footnotesize,align=center,fill=blue!5,minimum height=8mm}, >=Stealth]
+\node[b] (c) {characters};
+\node[b,right=of c] (e) {embedding\\+3 conv blocks};
+\node[b,right=of e] (t) {2-layer\\transformer};
+\node[b,below=of t] (dp) {duration\\predictor};
+\node[b,right=of t] (lr) {length\\regulator};
+\node[b,right=of lr] (dd) {2 transformer\\+3 conv};
+\node[b,right=of dd] (m) {100-bin mel\\+ postnet};
+\node[b,right=of m] (vo) {Vocos\\(pretrained)};
+\draw[->](c)--(e); \draw[->](e)--(t); \draw[->](t)--(lr); \draw[->](t)--(dp); \draw[->](dp)-|(lr);
+\draw[->](lr)--(dd); \draw[->](dd)--(m); \draw[->](m)--(vo);
+\end{tikzpicture}
+\end{center}
+A FastSpeech-style model, written for this challenge (\texttt{tiny\_tts.py}).
+\begin{itemize}
+\item \textbf{Architecture.} Characters pass through a convolution and transformer encoder. A duration predictor
+gives each character a log-duration, a length regulator repeats each character's hidden state that many frames,
+and a transformer and convolution decoder outputs a 100-bin log-mel with a postnet. The mel configuration is
+the one Vocos expects (24\,kHz, hop 256), so the public \texttt{charactr/vocos-mel-24khz} vocoder turns it into
+audio. The vocoder is the only pretrained component.
+\item \textbf{Training targets.} Character durations come from forced alignment with torchaudio MMS\_FA and
+\texttt{uroman} romanisation (\ar{گ}$\to$g). Silence before and after the speech is modelled with two boundary
+tokens.
+\item \textbf{Loss.} $\mathcal L=\lVert\hat y-y\rVert_1+\lVert\hat y_{\text{post}}-y\rVert_1+\mathrm{MSE}(\log\hat d,\log(1+d))$.
+\end{itemize}
+
+\begin{itemize}
+\item \textbf{NAIB-Tiny} ($d=160$, 2.4M parameters) is trained only on the 45\,s speech, about 6k steps on CPU.
+\item \textbf{NAIB-Tiny-HS} ($d=256$, 5.1M parameters, vocabulary of 66 characters) is first pretrained for
+20k steps (batch 16, OneCycle, peak learning rate $10^{-3}$) on 3,211 aligned phrases (2.68\,h) of MauriAI
+speaker\_02. It is then trained for 3k steps (learning rate $3\cdot10^{-4}$) on the 8 blocks $\times$ 6
+spellings (canonical plus 5 random variants).
+\end{itemize}
+A practical note: CPU training first ran at 3\,s per step because of \emph{denormal floats} in the
+decoder. \texttt{torch.set\_flush\_denormal(True)} brought it to 0.23\,s per step, 13 times faster.
+
+\subsection{Inference tricks}
+\begin{itemize}
+\item \textbf{Prompt chaining.} Block $i$ is voiced with the real block $i{-}1$ as prompt, so the delivery
+carries over from one passage to the next.
+\item \textbf{Best-of-$N$.} Flow matching samples from noise, so different seeds give different takes. We generate
+$N$ takes per block and keep the one our ASR transcribes best (\texttt{pick\_best.py}).
+\item \textbf{Text front end} (\texttt{textnorm.py}).
+  \begin{itemize}
+  \item It cuts any text into chunks of at most about 110 characters, at punctuation first and then at spaces.
+  \item It strips diacritics, tatweel and quote marks, and turns dashes into commas.
+  \item It times each chunk at 10.7 characters per second, plus a short pause per punctuation mark.
+  \item The small model also maps letters it never saw to their closest known letter
+  (\ar{إ}$\to$\ar{ا}, \ar{گ}$\to$\ar{ق}, \ar{ة}$\to$\ar{ه}, \dots).
+  \end{itemize}
+\item \textbf{Voice swap.} Any clip plus its transcript can replace the president as prompt
+(\texttt{synth.py --ref-wav}).
+\end{itemize}
+
+\section{Evaluation protocol}\label{sec:eval}
+There is no human panel available to us, and no Hassaniya MOS predictor exists. We therefore use objective
+proxies and say exactly what each one measures.
+\begin{itemize}
+\item \textbf{Intelligibility, measured by CER.} The \texttt{soup-w1} ASR transcribes each generated block with
+greedy decoding. We compute the character error rate against the text the system was asked to say, after
+folding hamza variants, \ar{گ}$\to$\ar{ق}, and diacritics. The cleaned real recording is scored the same way as
+a reference point.
+\item \textbf{Independent check.} Best-of-$N$ picks takes with \texttt{soup-w1}, which biases its own score
+downwards. We re-score the key systems with a second adapter, \texttt{whisper-v3}, that did not take part in
+the picking.
+\item \textbf{Noise floor.} The 10th percentile of the 50\,ms frame RMS, in dB.
+\item \textbf{Voice identity.} The median F0 (pYIN) of the output compared with that of the prompt.
+\item \textbf{Listening.} The final choices were made by a native speaker listening.
+\end{itemize}
+\textbf{Caveats.} Only about 600 characters are scored, so differences under about 3 CER points are within noise.
+ASR intelligibility is not naturalness. A flat, over-articulated voice can score better than a real human,
+and it does: real speech with crowd noise and fast delivery scores 9.9 and 16.3.
+
+\section{Results}
+\subsection{All systems on the speech}
+\begin{table}[h]\centering\small
+\caption{Every system reading the speech (8 blocks). CER of \texttt{soup-w1} in \%, lower is clearer. ALT is the
+same model reading the held-out alternative spelling. A dash means not applicable or not run.}\label{tab:main}
+\resizebox{\linewidth}{!}{\begin{tabular}{@{}llrrrr@{}}\toprule
+Group & System & Params & CER & CER ALT & Noise dB\\\midrule
+Reference & real recording, cleaned & -- & 9.9 & -- & $-70$\\\midrule
+Run 1, noisy data & Habibi step 0 & 336M & 20.4 & -- & --\\
+ & Habibi 600 steps, lr $10^{-5}$ & 336M & 24.5 & -- & --\\
+ & same weights, clean prompts & 336M & 12.0 & -- & --\\\midrule
+Run 2, vocals only & 200 / 400 / 600 / 800 steps & 336M & \best{6.4} / 10.3 / 9.3 / 9.7 & -- & $-80$\\\midrule
+Final, vocals + DF & step 0 (no fine-tune) & 336M & 12.0 & 12.8 & $-94$\\
+ & 200 / 400 / 600 / 800 / 1000 & 336M & 6.8 / 10.7 / \best{6.6} / 9.5 / 9.1 & -- & $-93$\\\midrule
++ spelling variants & 200 / 400 / 600 / 800 / 1000 & 336M & 9.1 / 7.8 / 8.7 / 8.5 / 9.3 & & $-93$\\
+ & ALT at 200 / 400 / 600 / 800 / 1000 & & & \best{9.6} / 10.4 / 12.8 / 14.3 / 14.9 & \\\midrule
+From scratch & NAIB-Tiny (45\,s only) & 2.4M & 12.2 & \textcolor{bad}{43.0} & $-85$\\
+ & NAIB-Tiny + 6 spellings & 2.4M & 11.1 & 27.7 & $-85$\\
+ & NAIB-Tiny-HS, pretrained only & 5.1M & 26.2 & -- & $-67$\\
+ & NAIB-Tiny-HS ft 1k / 2k / 3k & 5.1M & 13.6 / 13.2 / \best{10.3} & 17.9 / 21.7 / 20.2 & $-86$\\\bottomrule
+\end{tabular}}\end{table}
+
+\paragraph{What the table says.}
+\begin{enumerate}
+\item \textbf{Cleaning matters more than any training choice.} The same model trained on clean data is twice as
+intelligible, and the applause is gone.
+\item \textbf{Short fine-tunes are best, and CER bounces between checkpoints.} Step 200 is as good as step 600.
+Longer training does not help the canonical text.
+\item \textbf{Longer training memorises the spelling.} With variants, the ALT score degrades steadily from
+9.6 at step 200 to 14.9 at step 1000. The single-spelling models were never run on ALT, but the tiny model
+shows what memorising one spelling does: 12.2 on the trained spelling, 43.0 on another. We therefore chose
+\emph{variants, step 200}, which is the only system that is good on both spellings.
+\item \textbf{Pretraining on Hassaniya makes the small model work.} NAIB-Tiny-HS reaches the real recording's
+intelligibility (10.3 against 9.9) at 1/66 of Habibi's size. It is twice as robust to a new spelling as the
+model trained on 45\,s alone (20.2 against 43.0).
+\end{enumerate}
+
+\subsection{Best-of-$N$ and the independent check}
+\begin{table}[h]\centering\small
+\caption{The submitted main system (variants, step 200, retrained). Eight seeds per block.}\label{tab:bon}
+\begin{tabular}{@{}lrr@{}}\toprule
+ & \texttt{soup-w1} (picker) & \texttt{whisper-v3} (independent)\\\midrule
+Real recording, cleaned & 9.9 & 16.3\\
+Single take, 8 seeds & 6.0 -- 8.2 (mean 7.2) & 8.2 (seed 1000)\\
+\textbf{Best of 8 (submitted)} & 4.5 & \textbf{6.0}\\
+NAIB-Tiny-HS ft 3k & 10.3 & 15.3\\\bottomrule
+\end{tabular}\end{table}
+The step-200 weights were retrained, because the first run kept only its last checkpoint. The retrain scored 7.0
+against 9.1 for the original at the same seed, which is training nondeterminism and within noise. Best-of-8 lowers the
+independent CER from 8.2 to 6.0, so the gain is not only an artefact of picking with the same ASR.
+
+\subsection{Other voices}\label{sec:voices}
+Per the added rule, the voice is free. We kept the fine-tuned weights and changed only the prompt. Three prompts
+are the public demo voices that ship with Habibi-TTS; the fourth is a native Hassaniya reader from MauriAI. Each
+used 3 takes per block.
+\begin{table}[h]\centering\small
+\caption{Same model, other voices, reading the speech.}\label{tab:voices}
+\begin{tabular}{@{}lrrrr@{}}\toprule
+Prompt voice & F0 prompt$\to$output (Hz) & CER, 1 take & CER, best of 3\\\midrule
+President (reference) & 165 & 7.0 & 4.5 (best of 8)\\
+Hassaniya reader (MauriAI speaker\_02) & 129$\to$128 & 11.8 & 8.7\\
+MSA demo voice & 127$\to$109 & 4.7 & 3.3\\
+``MAR'' demo voice (higher) & 228$\to$209 & 4.5 & 3.5\\
+``EGY'' demo voice (deep) & 103$\to$105 & 5.4 & 3.7\\\bottomrule
+\end{tabular}\end{table}
+The output pitch follows the prompt, not the president. The model has learned the \emph{text and rhythm} of the
+speech, and the voice stays free. Prompts recorded in a studio make the output more intelligible to ASR than
+the president's noisy prompt. Whether they sound more \emph{Hassaniya} is a question for a native listener: the
+demo voices come from other dialects.
+
+\subsection{New text, written differently}\label{sec:newtext}
+We tested a 900-character text supplied by a native speaker. It contains:
+\begin{itemize}
+\item full diacritics (\ar{نَتَكَلَّمُوا}) and other spellings (\ar{هاذي}, \ar{فظوتنا}, \ar{ماه}, \ar{الأوگية});
+\item other words (\ar{السونينكية} instead of \ar{السراكولية}, \ar{لخرى}, \ar{احصلنا});
+\item quotes, a dash, and a passage that repeats.
+\end{itemize}
+\begin{table}[h]\centering\small
+\caption{Reading a new text (8 chunks, about 68\,s of speech). Raw means the text exactly as written; normalised
+means after \texttt{textnorm.py}. President's voice.}\label{tab:new}
+\begin{tabular}{@{}lrr@{}}\toprule
+System & raw text & normalised\\\midrule
+Habibi, no fine-tune & 32.2 & 7.4\\
+Habibi + variants, step 200 (1 take) & \textcolor{bad}{33.2} & 6.1 (5.1--7.3 over 4 seeds)\\
+\textbf{Habibi + variants, step 200, best of 4} & -- & \textbf{4.0}\\
+NAIB-Tiny-HS ft 1k / 2k / 3k & -- & 24.1 / 24.1 / 27.7\\
+NAIB-Tiny-HS, pretrained only & -- & 24.8\\
+NAIB-Tiny + 6 spellings & -- & 43.4\\
+NAIB-Tiny (45\,s only) & -- & 53.2\\\bottomrule
+\end{tabular}\end{table}
+\textbf{Finding.} Diacritics break both Habibi models: the chunks with full diacritics score 40--60 CER.
+Habibi's vocabulary does contain the diacritic characters, but they are rare in its training data and absent
+from ours, so the model reads them as extra phonemes. The normaliser fixes this completely. With it, the
+fine-tuned model reads text it has never seen as well as it reads the speech (6.1 against 7.0), and better than
+the base model (7.4). The small model ignores diacritics either way. On new text it scores 24--28, and it sounds clearly worse than the numbers suggest; \S\ref{sec:heldout} explains why.
+
+\subsection{Held-out Hassaniya sentences}\label{sec:heldout}
+To see how much Hassaniya the models know beyond this speech, we used 8 sentences from the MauriAI held-out (dev)
+split. They have nothing to do with the speech, and no model was trained on them. Each has a real recording by
+the corpus speaker, which we score as the reference.
+\begin{table}[h]\centering\small
+\caption{Eight held-out Hassaniya sentences (about 360 characters).}\label{tab:heldout}
+\begin{tabular}{@{}lrr@{}}\toprule
+System & Params & CER\\\midrule
+Real recordings (MauriAI speaker\_02) & -- & 14.5\\
+NAIB-Tiny-HS, pretrained only & 5.1M & \textbf{24.5}\\
+NAIB-Tiny-HS, + 2k steps on the speech & 5.1M & \textcolor{bad}{50.5}\\
+NAIB-Tiny-HS, + 3k steps on the speech & 5.1M & \textcolor{bad}{52.7}\\
+\bottomrule
+\end{tabular}\end{table}
+\textbf{Catastrophic forgetting in the small model.} Pretraining gives NAIB-Tiny-HS real, if limited, Hassaniya
+(24.5). The extra training on the speech then doubles its error on other sentences (50.5--52.7), while it lowers
+its error on the speech from 26.2 to 10.3. Repeating 45\,s of one voice thousands of times overwrites the general
+knowledge. A 5.1M-parameter, single-speaker, deterministic L1 regression model also has little to spare: it
+predicts the mean spectrogram, so anything uncertain comes out muffled. Freezing the encoder, mixing pretraining
+data into the fine-tune, or adding a sampled (flow or GAN) decoder are the obvious fixes; we did not have time to
+test them. For text other than the speech, the pretrained-only checkpoint is the one to use.
+
+\section{What worked and what did not}
+\begin{center}\small
+\begin{tabularx}{\linewidth}{@{}>{\raggedright}p{5.2cm}X@{}}\toprule
+\textcolor{good}{\textbf{Worked}} & \\\midrule
+Source separation, VAD and denoising before anything else & Halved CER and removed the applause from the outputs.\\
+Short full fine-tune (200 steps) & Best intelligibility, and robust to other spellings.\\
+Random re-spelling during training & Only the step-200 variants model is good on both spellings.\\
+Best-of-$N$ by ASR & Confirmed by an independent ASR (8.2$\to$6.0).\\
+Text normaliser & Raw diacritized text 33$\to$6 CER.\\
+Hassaniya pretraining for the small model & 43$\to$20 CER on a new spelling, with 5.1M parameters.\\
+Flush denormals & CPU training 13 times faster.\\\midrule
+\textcolor{bad}{\textbf{Did not work}} & \\\midrule
+Fine-tuning on the raw audio (run 1) & The model learned the applause and music.\\
+Long fine-tunes (600--1000 steps) & No gain on the speech; spelling robustness lost.\\
+Training from scratch on 45\,s & Memorises one spelling (43 CER on another), and breaks on new text (53).\\
+Feeding diacritized text & 33 CER for both Habibi models.\\
+Cutting at energy minima (first segmentation) & Text and audio did not line up, so words were skipped.\\
+Fine-tuning the small model on the speech & Catastrophic forgetting: held-out CER 24.5$\to$50.5.\\
+\bottomrule
+\end{tabularx}\end{center}
+\paragraph{Dropped for lack of time.} A VITS baseline, a vocoder trained from scratch, a larger Hassaniya
+multi-speaker pretraining set, and human MOS tests.
+
+\section{Limitations and ethics}
+\begin{itemize}
+\item \textbf{The metric is a proxy.} ASR CER measures intelligibility to a machine, not naturalness or accent.
+Our ASR has its own errors and biases. On real crowd speech it errs more than on clean synthetic speech, which is
+why ``better than the real recording'' should not be read as ``more human''.
+\item \textbf{Small test sets.} About 600 characters for the speech and 900 for the new text. Differences of a
+few points are noise.
+\item \textbf{Dialect tag.} Habibi has no Hassaniya tag. We use the Maghrebi one, so some Moroccan features may
+leak into the output.
+\item \textbf{The small model is one speaker, short on data.} 2.7\,h of one reader. It is not a general Hassaniya
+TTS.
+\item \textbf{Overfitting is deliberate.} The main model is tuned to one speech. It reads new text well after
+normalisation (\S\ref{sec:newtext}), but it has not been tested as a general TTS.
+\item \textbf{Ethics.}
+  \begin{itemize}
+  \item The output imitates a real, deceased head of state, for a commemorative challenge.
+  \item The video we publish is captioned ``AI-generated voice''.
+  \item The models are released for non-commercial use only: CC~BY-NC-SA~4.0, inherited from Habibi, and
+  CC~BY-NC~4.0, inherited from the MauriAI data.
+  \item They must not be used to put words in a real person's mouth.
+  \item We do not redistribute the source recording.
+  \end{itemize}
+\end{itemize}
+
+\section{Reproducibility}
+\begin{itemize}
+\item All code is in \texttt{scripts/}, and the data preparation is documented step by step in \texttt{docs/DATA.md}.
+\item Every score in this report comes from \texttt{compare.py}, \texttt{pick\_best.py} or \texttt{score\_test.py}.
+\item Weights are on Hugging Face: \url{https://huggingface.co/Ahmedouyahye/naib-hassaniya-tts}.
+\item \textbf{Software.} habibi-tts 0.1.1 with torch 2.8, torch 2.5.1 for the audio tools, demucs, silero-vad,
+deepfilternet, vocos 0.1.0, uroman 1.3.1.1.
+\end{itemize}
+
+\paragraph{Credits.}
+\begin{itemize}
+\item Models and tools: Habibi-TTS (SWivid), F5-TTS, Vocos (charactr), Demucs (Meta), Silero VAD,
+DeepFilterNet, torchaudio MMS forced alignment, uroman, and DesertMindAI's Hassaniya Whisper.
+\item Data: MauriAI, for the Hassaniya read-speech corpus.
+\item NAIB, for the challenge.
+\end{itemize}
+
+\appendix
+\section{Transcript of the speech (8 blocks)}
+\begin{Arabic}
+\noindent
+\textenglish{\textbf{c00}} ليهي نكلمكم بالحسانية وثم بعد ذالك\\
+\textenglish{\textbf{c01}} ثم بعد ذالك امللي لاهي نتكلموا بألسنتنا الاخرى اللي هي التكرورية والسراكولية والولفية\\
+\textenglish{\textbf{c02}} اياك يساو الشعب الموريتاني باطلاقه\\
+\textenglish{\textbf{c03}} أفهم هذي المسألة اللي شادين اخبارها ظرك اللي هو استقلالنا خروج فظتنا هذي اللي ينقالها لوگية\\
+\textenglish{\textbf{c04}} الاستقلال السياسي وحدو ماهو كافي اللا عاد ما معاه الاستقلال الثقافي\\
+\textenglish{\textbf{c05}} والاستقلال الاقتصادي وذوك الحمد لله اليوم حصلن عليهم\\
+\textenglish{\textbf{c06}} اللي ما گدينا نعدلوه في ميدانهم اللا عاجز منا ماهو بعد عن نتلا خالك حد\\
+\textenglish{\textbf{c07}} يعود يگد يعود حايل بيني مع شي يالله نعدلوه ما عدلناه
+\end{Arabic}
+
+\end{document}
