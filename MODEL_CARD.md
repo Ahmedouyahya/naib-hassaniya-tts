@@ -16,8 +16,8 @@ Daddah's speech **in Hassaniya**. The code, the full report (PDF) and all the sc
 |---|---|---|---|
 | `habibi_variants_step200.safetensors` | **Main.** Habibi-TTS Unified (F5-TTS), fine-tuned 200 steps on the cleaned speech, with random re-spellings of the text | 336M | CC BY-NC-SA 4.0 (from Habibi-TTS) |
 | `naib_tiny_hs_ft3000.pt` | **Small.** NAIB-Tiny-HS: our FastSpeech-style model, from scratch. Pretrained on 2.7 h of Hassaniya (MauriAI speaker_02), then 3k steps on the speech | 5.1M | CC BY-NC 4.0 (from the MauriAI data) |
-| `naib_tiny_hs_ft2000.pt` | NAIB-Tiny-HS after 2k steps: better on new text | 5.1M | CC BY-NC 4.0 |
-| `naib_tiny_hs_pretrained.pt` | NAIB-Tiny-HS before seeing the speech (speaker_02's voice) | 5.1M | CC BY-NC 4.0 |
+| `naib_tiny_hs_ft2000.pt` | NAIB-Tiny-HS after 2k steps on the speech | 5.1M | CC BY-NC 4.0 |
+| `naib_tiny_hs_pretrained.pt` | NAIB-Tiny-HS before seeing the speech (speaker_02's voice). **Use this one for text other than the speech** | 5.1M | CC BY-NC 4.0 |
 
 ## Results
 
@@ -28,7 +28,10 @@ CER (%) of a Hassaniya Whisper ASR on the generated audio. Lower means more inte
 | Real recording (cleaned) | 9.9 | - | - |
 | Main, 1 take | 7.0 | 9.6 | 6.1 |
 | Main, best of N takes | 4.5 (independent ASR: 6.0) | - | 4.0 |
-| NAIB-Tiny-HS | 10.3 | 20.2 | 27.7 (ft2000: 24.1) |
+| NAIB-Tiny-HS | 10.3 | 20.2 | 27.7 |
+
+On 8 Hassaniya sentences that no model saw (real recordings: 14.5), NAIB-Tiny-HS scores **24.5** pretrained only,
+but 50.5–52.7 after training on the speech. Training on 45 s of one speech makes the small model forget general Hassaniya.
 
 ## Use
 
