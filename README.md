@@ -10,13 +10,17 @@ We submit **two models** and compare them with every other system we built along
 | What | Habibi-TTS (F5-TTS, flow matching), fine-tuned 200 steps on the cleaned speech, with the text randomly re-spelled each step | Our own FastSpeech-style model, **trained from scratch**: 2.7 h of Hassaniya, then the speech |
 | Size | 336M | **5.1M** |
 | Submission | [`submission/naib_habibi_main.mp3`](submission/naib_habibi_main.mp3) (+ `.mp4`) | [`submission/naib_tiny_hs_5M.mp3`](submission/naib_tiny_hs_5M.mp3) |
-| CER on the speech, our ASR / independent ASR | **4.5 / 6.0** | 10.3 / 15.3 |
+| CER on the speech, our ASR / independent ASR | **4.1** / 6.0 (see note) | 10.3 / 15.3 |
 | CER on a new, differently written text | **4.0** | 27.7, and it sounds worse than that (see below) |
 | Weights | [HF: `habibi_variants_step200.safetensors`](https://huggingface.co/Ahmedouyahye/naib-hassaniya-tts) | [HF: `naib_tiny_hs_ft3000.pt`](https://huggingface.co/Ahmedouyahye/naib-hassaniya-tts) |
 
 CER is the character error rate of a Hassaniya speech-recognition model on the generated audio. Lower means
 easier to understand. The real recording, after cleaning, scores **9.9** with our ASR and **16.3** with the
 independent one.
+
+**Note on the final transcript:** a last correction changed `السراكولية` to `السرغلاوية` in passage c01.
+That passage was regenerated with the same model (best of 3 takes) and the submission rebuilt. The submitted
+file scores 4.1 with our ASR (4.5 before the fix). The independent-ASR figure (6.0) was measured before the fix.
 
 📄 **Full technical report: [`rapport/rapport.pdf`](rapport/rapport.pdf)**. It covers the whole process, what
 worked and what did not, the comparison between all models, and the limitations.
@@ -40,7 +44,7 @@ worked and what did not, the comparison between all models, and the limitations.
 | Habibi, no fine-tune | 336M | 12.0 | 12.8 |
 | Run 1: fine-tuned on raw audio (applause leaked in) | 336M | 24.5 | - |
 | Fine-tuned on clean audio, step 600 | 336M | 6.6 | not tested |
-| **+ spelling variants, step 200 (main)** | 336M | 9.1 → **4.5 best of 8** | **9.6** |
+| **+ spelling variants, step 200 (main)** | 336M | 9.1 → **4.1 best of N** | **9.6** |
 | + spelling variants, step 1000 | 336M | 9.3 | 14.9 |
 | NAIB-Tiny: from scratch on 45 s only | 2.4M | 12.2 | 43.0 |
 | NAIB-Tiny + 6 spellings | 2.4M | 11.1 | 27.7 |

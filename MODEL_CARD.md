@@ -27,7 +27,7 @@ CER (%) of a Hassaniya Whisper ASR on the generated audio. Lower means more inte
 |---|---|---|---|
 | Real recording (cleaned) | 9.9 | - | - |
 | Main, 1 take | 7.0 | 9.6 | 6.1 |
-| Main, best of N takes | 4.5 (independent ASR: 6.0) | - | 4.0 |
+| Main, best of N takes | 4.1 (independent ASR, before a final c01 text fix: 6.0) | - | 4.0 |
 | NAIB-Tiny-HS | 10.3 | 20.2 | 27.7 |
 
 On 8 Hassaniya sentences that no model saw (real recordings: 14.5), NAIB-Tiny-HS scores **24.5** pretrained only,

@@ -267,11 +267,14 @@ model trained on 45\,s alone (20.2 against 43.0).
 Real recording, cleaned & 9.9 & 16.3\\
 Single take, 8 seeds & 6.0 -- 8.2 (mean 7.2) & 8.2 (seed 1000)\\
 \textbf{Best of 8 (submitted)} & 4.5 & \textbf{6.0}\\
+After the c01 transcript fix (best of 3 for c01) & \textbf{4.1} & not re-run\\
 NAIB-Tiny-HS ft 3k & 10.3 & 15.3\\\bottomrule
 \end{tabular}\end{table}
 The step-200 weights were retrained, because the first run kept only its last checkpoint. The retrain scored 7.0
 against 9.1 for the original at the same seed, which is training nondeterminism and within noise. Best-of-8 lowers the
-independent CER from 8.2 to 6.0, so the gain is not only an artefact of picking with the same ASR.
+independent CER from 8.2 to 6.0, so the gain is not only an artefact of picking with the same ASR. A late
+transcript correction in block c01 (\ar{السراكولية}$\to$\ar{السرغلاوية}) meant regenerating that block; we took the best
+of 3 new takes, and the submitted file scores 4.1.
 
 \subsection{Other voices}\label{sec:voices}
 Per the added rule, the voice is free. We kept the fine-tuned weights and changed only the prompt. Three prompts
@@ -296,7 +299,7 @@ demo voices come from other dialects.
 We tested a 900-character text supplied by a native speaker. It contains:
 \begin{itemize}
 \item full diacritics (\ar{نَتَكَلَّمُوا}) and other spellings (\ar{هاذي}, \ar{فظوتنا}, \ar{ماه}, \ar{الأوگية});
-\item other words (\ar{السونينكية} instead of \ar{السراكولية}, \ar{لخرى}, \ar{احصلنا});
+\item other words (\ar{السونينكية} instead of \ar{السرغلاوية}, \ar{لخرى}, \ar{احصلنا});
 \item quotes, a dash, and a passage that repeats.
 \end{itemize}
 \begin{table}[h]\centering\small
@@ -409,7 +412,7 @@ DeepFilterNet, torchaudio MMS forced alignment, uroman, and DesertMindAI's Hassa
 \begin{Arabic}
 \noindent
 \textenglish{\textbf{c00}} ليهي نكلمكم بالحسانية وثم بعد ذالك\\
-\textenglish{\textbf{c01}} ثم بعد ذالك امللي لاهي نتكلموا بألسنتنا الاخرى اللي هي التكرورية والسراكولية والولفية\\
+\textenglish{\textbf{c01}} ثم بعد ذالك امللي لاهي نتكلموا بألسنتنا الاخرى اللي هي التكرورية والسرغلاوية والولفية\\
 \textenglish{\textbf{c02}} اياك يساو الشعب الموريتاني باطلاقه\\
 \textenglish{\textbf{c03}} أفهم هذي المسألة اللي شادين اخبارها ظرك اللي هو استقلالنا خروج فظتنا هذي اللي ينقالها لوگية\\
 \textenglish{\textbf{c04}} الاستقلال السياسي وحدو ماهو كافي اللا عاد ما معاه الاستقلال الثقافي\\
