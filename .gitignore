@@ -1,0 +1,12 @@
+hf/*.safetensors
+*.safetensors
+*.pt
+__pycache__/
+rapport/*.aux
+rapport/*.log
+rapport/*.out
+rapport/*.fls
+rapport/*.fdb_latexmk
+rapport/*.xdv
+rapport/*.toc
+rapport/build.log
