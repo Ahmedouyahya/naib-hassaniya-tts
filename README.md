@@ -1,7 +1,7 @@
 # NAIB Hassaniya TTS: Mokhtar Ould Daddah's speech, read again by AI
 
 Our entry to the **NAIB Independence Day challenge** (28 Nov 2026): a small open-source model that reads
-President Mokhtar Ould Daddah's speech **in Hassaniya**, smoothly and with correct pronunciation.
+President Mokhtar Ould Daddah's speech **in Hassaniya**, smoothly and with correct pronunciation. It won 1st place.
 
 We submit **two models** and compare them with every other system we built along the way.
 

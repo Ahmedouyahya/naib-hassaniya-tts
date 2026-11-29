@@ -10,7 +10,7 @@ pipeline_tag: text-to-speech
 
 These are the models from our entry to the NAIB Independence Day challenge: reading President Mokhtar Ould
 Daddah's speech **in Hassaniya**. The code, the full report (PDF) and all the scores are on GitHub:
-**https://github.com/Ahmedouyahya/naib-hassaniya-tts**
+**https://github.com/Ahmedouyahya/naib-hassaniya-tts**. The entry won 1st place.
 
 | File | Model | Params | Licence |
 |---|---|---|---|
